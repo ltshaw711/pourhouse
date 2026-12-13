@@ -4,7 +4,9 @@ import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { sortByPrimaryIngredient } from "@/lib/cocktail-tags";
 import { rankIngredientMatches } from "@/lib/ingredient-matching";
+import { firstParam } from "@/lib/search-params";
 import { HaveIngredientsPicker } from "@/components/HaveIngredientsPicker";
+import { NameSearch } from "@/components/NameSearch";
 import { CocktailCard } from "@/components/CocktailCard";
 import { CocktailListRow } from "@/components/CocktailListRow";
 import { ViewToggle } from "@/components/ViewToggle";
@@ -42,20 +44,28 @@ import { RememberLibraryVisit } from "@/components/RememberLibraryVisit";
 // controls hide); the style chips stay and intersect with it, exactly
 // as on Home. If the migration isn't applied the ingredient list comes
 // back empty and the picker simply doesn't render.
+//
+// Name search (?q=, NameSearch) is a plain case-insensitive substring
+// match on the drink name, same as the signed-in Library's search box,
+// filtered in JS on the already-fetched list. It intersects with the
+// style filter and, in ingredient mode, with the ranked results too.
+// Every param goes through firstParam() because a repeated one
+// (?styles=a&styles=b) arrives as an array and would otherwise throw on
+// .split() — a 500 on a public, hand-editable URL.
 export default async function SharedLibraryPage({
   params,
   searchParams,
 }: {
   params: Promise<{ token: string }>;
-  searchParams: Promise<{ view?: string; sort?: string; styles?: string; have?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { token } = await params;
-  const {
-    view: viewParam,
-    sort: sortParam,
-    styles: stylesParam,
-    have: haveParam,
-  } = await searchParams;
+  const rawParams = await searchParams;
+  const viewParam = firstParam(rawParams.view);
+  const sortParam = firstParam(rawParams.sort);
+  const stylesParam = firstParam(rawParams.styles);
+  const haveParam = firstParam(rawParams.have);
+  const searchQuery = (firstParam(rawParams.q) ?? "").trim().toLowerCase();
   const view: "grid" | "list" = viewParam === "list" ? "list" : "grid";
   const supabase = await createClient();
 
@@ -98,14 +108,15 @@ export default async function SharedLibraryPage({
   const selectedStyleIds = new Set((stylesParam ?? "").split(",").filter(Boolean));
 
   const allRows = cocktails ?? [];
-  let rows =
-    selectedStyleIds.size === 0
-      ? allRows
-      : allRows.filter((c) =>
-          (tagsByCocktail[c.id] ?? []).some(
-            (t) => t.type === "style" && selectedStyleIds.has(t.id)
-          )
-        );
+  const filtersActive = selectedStyleIds.size > 0 || searchQuery !== "";
+  let rows = allRows.filter(
+    (c) =>
+      (searchQuery === "" || c.name.toLowerCase().includes(searchQuery)) &&
+      (selectedStyleIds.size === 0 ||
+        (tagsByCocktail[c.id] ?? []).some(
+          (t) => t.type === "style" && selectedStyleIds.has(t.id)
+        ))
+  );
 
   if (sortParam === "name-asc" || sortParam === "name-desc") {
     const sorted = [...rows].sort((a, b) =>
@@ -131,10 +142,10 @@ export default async function SharedLibraryPage({
       haveIds,
       cocktailNameById: new Map(allRows.map((c) => [c.id, c.name])),
       ingredientNameById: new Map(ingredients.map((i) => [i.id, i.canonical_name])),
-      // Same intersection rule as Home: with a style filter active a
-      // drink must carry one of the selected styles to be a result.
-      allowedCocktailIds:
-        selectedStyleIds.size > 0 ? new Set(rows.map((c) => c.id)) : null,
+      // Same intersection rule as Home: with a style filter (or a name
+      // search) active, a drink must pass it to be a result. `rows`
+      // already has both applied.
+      allowedCocktailIds: filtersActive ? new Set(rows.map((c) => c.id)) : null,
     });
   }
 
@@ -161,6 +172,14 @@ export default async function SharedLibraryPage({
         )}
       </div>
 
+      {allRows.length > 0 && (
+        <div className="mt-6">
+          <Suspense fallback={null}>
+            <NameSearch />
+          </Suspense>
+        </div>
+      )}
+
       {allRows.length > 0 && ingredients.length > 0 && (
         <div className="mt-6">
           <Suspense fallback={null}>
@@ -184,7 +203,7 @@ export default async function SharedLibraryPage({
       ) : ingredientMode ? (
         ingredientResults.length === 0 ? (
           <p className="mt-8 text-sm text-zinc-400">
-            No matches yet — try adjusting your ingredients or style, or{" "}
+            No matches yet — try adjusting your search, ingredients or style, or{" "}
             <Link href={`/shared/${token}`} className="text-orange-400 hover:underline">
               browse the full library
             </Link>
@@ -215,7 +234,7 @@ export default async function SharedLibraryPage({
         )
       ) : rows.length === 0 ? (
         <p className="mt-16 text-center text-zinc-400">
-          No drinks match the selected style — clear it to see everything.
+          No drinks match your search or selected style — clear them to see everything.
         </p>
       ) : view === "list" ? (
         <div className="mt-8 flex flex-col gap-2">
