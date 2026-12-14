@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { classifyIngredientMatch } from "@/lib/ingredient-matching";
+import { firstParam } from "@/lib/search-params";
 import { HaveIngredientsPicker } from "@/components/HaveIngredientsPicker";
 import { StylePicker } from "@/components/StylePicker";
 
@@ -27,9 +28,13 @@ type Result = {
 export default async function HomePage({
   searchParams,
 }: {
-  searchParams: Promise<{ have?: string; styles?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const { have, styles: stylesParam } = await searchParams;
+  // A repeated param (?have=a&have=b) arrives as an array and .split()
+  // would throw — firstParam() keeps the first value instead of a 500.
+  const rawParams = await searchParams;
+  const have = firstParam(rawParams.have);
+  const stylesParam = firstParam(rawParams.styles);
   const supabase = await createClient();
 
   const [{ data: ingredientRows }, { data: styleTagRows }] = await Promise.all([

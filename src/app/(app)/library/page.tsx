@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { getTagsByCocktail, getFormTags, sortByPrimaryIngredient } from "@/lib/cocktail-tags";
 import { VIEW_COOKIE, SORT_COOKIE, isLibraryView, isLibrarySort } from "@/lib/library-prefs";
+import { firstParam } from "@/lib/search-params";
 import { CocktailCard } from "@/components/CocktailCard";
 import { CocktailListRow } from "@/components/CocktailListRow";
 import { LibraryFilters } from "./LibraryFilters";
@@ -20,15 +21,17 @@ type CocktailRow = { id: string; name: string; photo_url: string | null };
 export default async function LibraryPage({
   searchParams,
 }: {
-  searchParams: Promise<{
-    q?: string;
-    tags?: string;
-    favorite?: string;
-    view?: string;
-    sort?: string;
-  }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const { q, tags, favorite, view: viewParam, sort: sortParam } = await searchParams;
+  // A repeated param (?q=a&q=b) arrives as an array, and the .trim()/
+  // .split() calls below would throw on it — firstParam() keeps the first
+  // value so a mangled link renders a page instead of a 500.
+  const rawParams = await searchParams;
+  const q = firstParam(rawParams.q);
+  const tags = firstParam(rawParams.tags);
+  const favorite = firstParam(rawParams.favorite);
+  const viewParam = firstParam(rawParams.view);
+  const sortParam = firstParam(rawParams.sort);
 
   // A URL with no explicit view/sort could mean "never chosen" or could
   // mean "arrived via a plain link" (the nav bar's "Library", a fresh
